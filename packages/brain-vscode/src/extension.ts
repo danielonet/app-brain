@@ -311,25 +311,30 @@ export async function activate(context: vscode.ExtensionContext) {
     const go = await vscode.window.showInformationMessage(estimateTitle(estimate), { modal: true, detail: estimateDetail(estimate) }, "Generate");
     if (go !== "Generate") return;
 
-    await c.generateDocs(scope);
+    const started = await c.generateDocs(scope);
     const finished = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: "Brain: writing docs", cancellable: true },
       (progress, token) =>
         new Promise<GenerationState>((resolve) => {
+          // Only this job counts. The last job's "done" is still in `generation` when this one starts, and taking it for ours closed the
+          // progress at once and reported the previous job's result.
+          const mine = started.jobId;
           let last = 0;
           const watcher = (g: GenerationState) => {
+            if (g.jobId !== mine) return;
             progress.report({ message: generationProgress(g), increment: g.total ? ((g.done - last) / g.total) * 100 : 0 });
             last = g.done;
           };
           progressWatchers.add(watcher);
           const waiter = (g: GenerationState) => {
+            if (g.jobId !== mine) return;
             progressWatchers.delete(watcher);
             generationWaiters.delete(waiter);
             resolve(g);
           };
           generationWaiters.add(waiter);
           token.onCancellationRequested(() => void c.cancelGeneration());
-          if (generation && generation.state !== "running" && generation.state !== "cancelling") waiter(generation);
+          if (generation && generation.jobId === mine && generation.state !== "running" && generation.state !== "cancelling") waiter(generation);
         }),
     );
     for (const line of generationProblems(finished)) out.appendLine(line);
@@ -395,12 +400,20 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!c?.current?.initialised || !cfg().get<boolean>("edges.languageServer", true)) return;
     await new EdgeBridge(folder.uri.fsPath, editorLanguageFacts, c).analyse(rel);
   });
+  const edgeFile = new RegExp(`\\.(${EDGE_EXTENSIONS.split(",").join("|")})$`);
+  const scheduleEdges = (uri: vscode.Uri) => {
+    const rel = uri.scheme === "file" ? relativeInside(folder.uri.fsPath, uri.fsPath) : null;
+    if (rel && edgeFile.test(rel)) edgeScheduler.schedule(rel);
+  };
+  // A save in this editor, and also a change on disk from anything else (an agent's edit, a git pull): the server keeps its last answer
+  // for a file until it is told a new one, so a change nobody asks about leaves it out of date. Scheduling is debounced per file.
+  const sourceWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, `**/*.{${EDGE_EXTENSIONS}}`));
   context.subscriptions.push(
     { dispose: () => edgeScheduler.dispose() },
-    vscode.workspace.onDidSaveTextDocument((doc) => {
-      const rel = doc.uri.scheme === "file" ? relativeInside(folder.uri.fsPath, doc.uri.fsPath) : null;
-      if (rel && new RegExp(`\\.(${EDGE_EXTENSIONS.split(",").join("|")})$`).test(rel)) edgeScheduler.schedule(rel);
-    }),
+    sourceWatcher,
+    sourceWatcher.onDidChange(scheduleEdges),
+    sourceWatcher.onDidCreate(scheduleEdges),
+    vscode.workspace.onDidSaveTextDocument((doc) => scheduleEdges(doc.uri)),
   );
 
   /** Tells the server which embedding model to use. Sent at every connect, never read from a file in the repository. */
@@ -409,12 +422,29 @@ export async function activate(context: vscode.ExtensionContext) {
     catch (e) { out.appendLine(`could not set the embedding model: ${(e as Error).message}`); }
   };
 
-  /** Starts a fresh server, e.g. after the LLM settings or the key changed. */
-  const restart = async () => {
-    await client?.stop();
-    client = await make();
-    await client.start();
-    await pushEmbeddings();
+  /**
+   * Starts a fresh server, e.g. after the LLM settings or the key changed. One at a time: a second request made while one is running
+   * (two settings changed in a row) asks for one more pass afterwards. Running both at once started two clients and left the first
+   * connected for good, so the server counted a client that nobody was using.
+   */
+  let restarting: Promise<void> | null = null;
+  let restartAgain = false;
+  const restart = (): Promise<void> => {
+    if (restarting) { restartAgain = true; return restarting; }
+    restarting = (async () => {
+      try {
+        do {
+          restartAgain = false;
+          await client?.stop();
+          client = await make();
+          await client.start();
+          await pushEmbeddings();
+        } while (restartAgain);
+      } finally {
+        restarting = null;
+      }
+    })();
+    return restarting;
   };
   context.subscriptions.push(
     // Sign in to Copilot after start-up and "auto" switches to it. Only restart when the answer actually changed.
@@ -674,7 +704,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand("brain.showLogs", () => out.show(true)),
     vscode.commands.registerCommand("brain.copyMcpConfig", async () => {
-      await vscode.env.clipboard.writeText(mcpConfigSnippet(resolveServerPath(), folder.uri.fsPath, cfg().get<string>("outputDir", ".brain")));
+      await vscode.env.clipboard.writeText(mcpConfigSnippet(resolveServerPath(), folder.uri.fsPath, cfg().get<string>("outputDir", ".brain"), cfg().get<string>("server.nodePath", "node")));
       void vscode.window.showInformationMessage("MCP config copied. Paste it into .mcp.json.");
     }),
   );

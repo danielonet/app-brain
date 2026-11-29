@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { OKF_VERSION } from "@app-brain/brain-protocol";
@@ -24,9 +25,15 @@ export interface BrokenFile {
 /** Atomic write: a reader never sees half a file. */
 async function writeAtomic(file: string, content: string) {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(tmp, content);
-  await fs.rename(tmp, file);
+  // Random, not a timestamp: two writes to one file in the same millisecond must not share a temporary file.
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, content);
+    await fs.rename(tmp, file);
+  } catch (e) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 
 /**
@@ -34,7 +41,18 @@ async function writeAtomic(file: string, content: string) {
  * Only paths built from validated concept paths ever reach the disk.
  */
 export class Bundle {
+  /** Parsed files by absolute path, valid while the file's size and modification time are the same. */
+  private readonly parsed = new Map<string, { mtimeMs: number; size: number; value: ConceptFile | BrokenFile }>();
+  /** Read-modify-write jobs (index.md, log.md) run one at a time: two at once would each write over the other's change. */
+  private exclusiveTail: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly ws: BrainWorkspace) {}
+
+  private exclusive<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.exclusiveTail.then(job, job);
+    this.exclusiveTail = run.catch(() => {});
+    return run;
+  }
 
   dir(area: Area): string {
     return this.ws.abs(area);
@@ -88,13 +106,30 @@ export class Bundle {
   async list(area: Area): Promise<{ concepts: ConceptFile[]; broken: BrokenFile[] }> {
     const concepts: ConceptFile[] = [];
     const broken: BrokenFile[] = [];
-    for (const conceptPath of await this.allMarkdown(area)) {
-      if (RESERVED.has(path.posix.basename(conceptPath))) continue;
-      const r = await this.read(area, conceptPath);
-      if ("fm" in r) concepts.push(r);
-      else broken.push(r);
+    const paths = (await this.allMarkdown(area)).filter((p) => !RESERVED.has(path.posix.basename(p)));
+    // A few at a time: the file system answers many stat calls at once much faster than one after another.
+    for (let i = 0; i < paths.length; i += 64) {
+      for (const r of await Promise.all(paths.slice(i, i + 64).map((p) => this.readCached(area, p)))) {
+        if ("fm" in r) concepts.push(r);
+        else broken.push(r);
+      }
     }
     return { concepts, broken };
+  }
+
+  /**
+   * Listing reads and parses every document, and happens on every status read and tool call. A document that has not changed
+   * is not parsed again; callers get their own copy, since some of them edit what they are given.
+   */
+  private async readCached(area: Area, conceptPath: string): Promise<ConceptFile | BrokenFile> {
+    const abs = this.safe(area, conceptPath);
+    let st;
+    try { st = await fs.stat(abs); } catch { return this.read(area, conceptPath); }
+    const had = this.parsed.get(abs);
+    if (had && had.mtimeMs === st.mtimeMs && had.size === st.size) return structuredClone(had.value);
+    const value = await this.read(area, conceptPath);
+    this.parsed.set(abs, { mtimeMs: st.mtimeMs, size: st.size, value });
+    return structuredClone(value);
   }
 
   async read(area: Area, conceptPath: string): Promise<ConceptFile | BrokenFile> {
@@ -109,11 +144,15 @@ export class Bundle {
   }
 
   async write(area: Area, conceptPath: string, fm: FrontMatter, body: string): Promise<void> {
-    await writeAtomic(this.safe(area, conceptPath), serializeConcept(fm, body));
+    const abs = this.safe(area, conceptPath);
+    this.parsed.delete(abs);
+    await writeAtomic(abs, serializeConcept(fm, body));
   }
 
   async remove(area: Area, conceptPath: string): Promise<void> {
-    await fs.rm(this.safe(area, conceptPath), { force: true });
+    const abs = this.safe(area, conceptPath);
+    this.parsed.delete(abs);
+    await fs.rm(abs, { force: true });
   }
 
   // ---- index.md and log.md -----------------------------------------------------
@@ -122,7 +161,11 @@ export class Bundle {
    * Regenerates `index.md` in every directory that holds concepts (OKF §7). A hand-written
    * index (no generated marker) is left alone; the root index keeps its `okf_version`.
    */
-  async regenerateIndexes(): Promise<void> {
+  regenerateIndexes(): Promise<void> {
+    return this.exclusive(() => this.regenerateIndexesNow());
+  }
+
+  private async regenerateIndexesNow(): Promise<void> {
     const { concepts } = await this.list("knowledge");
     const dirs = new Map<string, { concepts: ConceptFile[]; subdirs: Set<string> }>();
     const ensure = (d: string) => dirs.get(d) ?? (dirs.set(d, { concepts: [], subdirs: new Set() }), dirs.get(d)!);
@@ -165,11 +208,13 @@ export class Bundle {
     }
   }
 
-  async log(label: string, message: string): Promise<void> {
-    const file = this.safe("knowledge", "log.md");
-    let current = "# Log\n";
-    try { current = await fs.readFile(file, "utf8"); } catch { /* first entry */ }
-    await writeAtomic(file, addLogEntry(current, label, message));
+  log(label: string, message: string): Promise<void> {
+    return this.exclusive(async () => {
+      const file = this.safe("knowledge", "log.md");
+      let current = "# Log\n";
+      try { current = await fs.readFile(file, "utf8"); } catch { /* first entry */ }
+      await writeAtomic(file, addLogEntry(current, label, message));
+    });
   }
 
   /** Reviews are recorded so rejected text and human notes can steer the next generation. */

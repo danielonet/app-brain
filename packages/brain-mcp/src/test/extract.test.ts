@@ -169,3 +169,35 @@ describe("search tokenisation", () => {
     assert.deepEqual(queryTokens("how does the user session get the user"), ["user", "session", "get"]);
   });
 });
+
+describe("every way a file can name another", () => {
+  const specifiers = (r: Awaited<ReturnType<typeof extract>>) => r.imports.map((i) => i.specifier).sort();
+
+  it("TypeScript: import-equals, CommonJS require and dynamic import, wherever they are, but not what cannot be resolved by reading", async () => {
+    const src = [
+      `import e = require("./e");`,
+      `import "./side";`,
+      `export * from "./re";`,
+      `const a = require("./a");`,
+      `const m = await import("./m");`,
+      `function f() { return require("./inner"); }`,
+      `require.resolve("./not-an-import");`,
+      "const t = require(`./template`);",
+      `const c = require(name);`,
+      `const d = import(\`./\${x}\`);`,
+    ].join("\n");
+    const r = await extract("typescript", src);
+    assert.deepEqual(specifiers(r), ["./a", "./e", "./inner", "./m", "./re", "./side"]);
+    assert.equal(r.imports.find((i) => i.specifier === "./a")!.line, 4, "the line of the call, not of the file");
+  });
+
+  it("JavaScript: a CommonJS module has imports, which is what its dependency links come from", async () => {
+    const src = `"use strict";\nconst { a } = require("./lib/a");\nmodule.exports = { b: require("../b") };\nasync function later() { return (await import("./later.js")).default; }\n`;
+    assert.deepEqual(specifiers(await extract("javascript", src)), ["../b", "./later.js", "./lib/a"]);
+  });
+
+  it("a file with neither form is read as before", async () => {
+    const r = await extract("typescript", `import x from "./x";\nexport const required = 1; // require is only a word here\n`);
+    assert.deepEqual(specifiers(r), ["./x"]);
+  });
+});

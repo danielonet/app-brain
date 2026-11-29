@@ -127,13 +127,27 @@ function tsDeclaration(node: Node, source: string, exported: boolean, doc: strin
   }
 }
 
-function tsImports(root: Node): ExtractedImport[] {
+const unquote = (s: string) => s.replace(/^['"`]|['"`]$/g, "");
+
+function tsImports(root: Node, source: string): ExtractedImport[] {
   const out: ExtractedImport[] = [];
   for (const n of nodes(root.namedChildren)) {
     if (n.type !== "import_statement" && n.type !== "export_statement") continue;
-    const src = n.childForFieldName("source");
+    // `import x from "./a"`, `import "./a"` and `export * from "./a"` have the source on the statement itself;
+    // TypeScript's `import x = require("./a")` has it one level down, on an import_require_clause.
+    const src = n.childForFieldName("source") ?? nodes(n.namedChildren).find((c) => c.type === "import_require_clause")?.childForFieldName("source");
     if (!src) continue; // `export const x` has no source
-    out.push({ specifier: src.text.replace(/^['"`]|['"`]$/g, ""), line: n.startPosition.row + 1, names: [] });
+    out.push({ specifier: unquote(src.text), line: n.startPosition.row + 1, names: [] });
+  }
+  // CommonJS `require("./a")` and dynamic `import("./a")`, anywhere in the file. Only a plain string counts: a computed path says
+  // nothing about which file it is. Skipped cheaply when the text has neither, which is most files.
+  if (/\brequire\s*\(|\bimport\s*\(/.test(source)) {
+    for (const call of nodes(root.descendantsOfType("call_expression"))) {
+      const fn = call.childForFieldName("function");
+      if (!fn || !(fn.type === "import" || (fn.type === "identifier" && fn.text === "require"))) continue;
+      const arg = call.childForFieldName("arguments")?.namedChildren[0];
+      if (arg && arg.type === "string") out.push({ specifier: unquote(arg.text), line: call.startPosition.row + 1, names: [] });
+    }
   }
   return out;
 }
@@ -148,7 +162,7 @@ function extractTs(root: Node, source: string): { symbols: ExtractedSymbol[]; im
       tsDeclaration(n, source, false, leadingComment(n), symbols);
     }
   }
-  return { symbols, imports: tsImports(root) };
+  return { symbols, imports: tsImports(root, source) };
 }
 
 // ---------------------------------------------------------------------------

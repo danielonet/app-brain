@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -9,7 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import type { UsageSummary } from "@app-brain/brain-protocol";
 import { DaemonInfo, daemonHealthy, llmFingerprint, pidAlive, readDaemonInfo, runtimeDir } from "@app-brain/brain-protocol";
 import { BrainClient, TransportSpec } from "../client";
-import { EnsureOptions, ensureDaemon, stopDaemon } from "../daemonManager";
+import { EnsureOptions, daemonMatchesInstall, ensureDaemon, stopDaemon } from "../daemonManager";
 import { serverLine } from "../format";
 import { daemonLlm } from "../llmEnv";
 import { cleanDir } from "./cleanDir";
@@ -97,6 +97,37 @@ describe("starting and finding the shared server", () => {
     const c = await ensure(s, { outputDir: "other-brain" });
     assert.notEqual(c.info.pid, a.info.pid);
     assert.equal(c.info.outputDir, "other-brain");
+  });
+
+  it("replaces a daemon that came from another install of the server, such as one left running by an older extension", async () => {
+    const s = space();
+    const first = await ensure(s);
+    assert.equal(realpathSync(first.info.serverPath!), realpathSync(SERVER), "a daemon says which server it runs");
+    const file = path.join(runtimeDir(s.ws, s.env), "server.json");
+    const rewrite = (change: (i: Record<string, unknown>) => void) => { const i = JSON.parse(readFileSync(file, "utf8")); change(i); writeFileSync(file, JSON.stringify(i)); };
+
+    rewrite((i) => { delete i.serverPath; }); // started by a version that did not say: left alone, as before
+    assert.equal((await ensure(s)).info.pid, first.info.pid);
+
+    rewrite((i) => { i.serverPath = "/home/u/.vscode/extensions/danielonnet.app-brain-1.3.0/node_modules/@app-brain/brain-mcp/out/cli.js"; });
+    const second = await ensure(s);
+    assert.notEqual(second.info.pid, first.info.pid, "the old install's daemon would keep serving old code to every connected agent");
+    assert.equal(pidAlive(first.info.pid), false);
+    assert.equal(second.spawned, true);
+    assert.equal(realpathSync(second.info.serverPath!), realpathSync(SERVER));
+
+    rewrite((i) => { i.protocolVersion = "9.0"; });
+    const third = await ensure(s);
+    assert.notEqual(third.info.pid, second.info.pid, "a different protocol cannot be talked to");
+  });
+
+  it("compares the server by its real path, so a link to the same file is the same install", () => {
+    const info = { protocolVersion: "0.2", serverPath: SERVER } as Parameters<typeof daemonMatchesInstall>[0];
+    assert.equal(daemonMatchesInstall(info, SERVER), true);
+    assert.equal(daemonMatchesInstall(info, path.join(path.dirname(SERVER), ".", path.basename(SERVER))), true);
+    assert.equal(daemonMatchesInstall(info, "/elsewhere/cli.js"), false);
+    assert.equal(daemonMatchesInstall({ ...info, protocolVersion: "1.0" }, SERVER), false);
+    assert.equal(daemonMatchesInstall({ ...info, serverPath: undefined }, "/anything"), true);
   });
 
   it("starts a new one when the last was killed and left its files behind", async () => {

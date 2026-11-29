@@ -42,6 +42,15 @@ async function readSecrets(): Promise<DaemonSecrets> {
   return parsed.data;
 }
 
+/**
+ * Takes the admin token and the API key out of this process's own environment once they have been read, so a program the server
+ * starts (git, for one) does not inherit them. The server keeps what it needs in memory.
+ */
+function withholdSecrets() {
+  delete process.env[ENV_ADMIN_TOKEN];
+  delete process.env[ENV_LLM_API_KEY];
+}
+
 async function openLog(file: string): Promise<(line: string) => void> {
   try {
     const st = await fs.stat(file).catch(() => null);
@@ -63,6 +72,7 @@ async function runDaemon(workspace: BrainWorkspace) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   const adminToken = secrets?.adminToken ?? process.env[ENV_ADMIN_TOKEN];
   delete env[ENV_ADMIN_TOKEN];
+  withholdSecrets();
   if (secrets) {
     for (const k of [ENV_LLM_MODE, ENV_LLM_MODEL, ENV_LLM_BASE_URL, ENV_LLM_EFFORT, ENV_LLM_API_KEY, ENV_LLM_CONTEXT_TOKENS, ENV_LLM_MAX_OUTPUT_TOKENS, ENV_LLM_TIMEOUT_MS]) delete env[k];
     const l = secrets.llm;
@@ -114,7 +124,11 @@ async function main() {
     }
   }
 
-  const brain = createBrainServer({ workspace, adminToken: process.env[ENV_ADMIN_TOKEN], watch: !flag("no-watch"), log });
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const adminToken = env[ENV_ADMIN_TOKEN];
+  delete env[ENV_ADMIN_TOKEN];
+  withholdSecrets(); // `env` keeps the API key for the model calls; the process environment (and so every child process) does not
+  const brain = createBrainServer({ workspace, adminToken, env, watch: !flag("no-watch"), log });
   await brain.server.connect(new StdioServerTransport());
   log(`ready: workspace=${workspace.root} output=${workspace.outputDir}`);
   await brain.start();

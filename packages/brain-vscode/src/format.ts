@@ -53,9 +53,9 @@ export function serverLine(status: BrainStatus): string {
 }
 
 /** Snippet for `.mcp.json` (Claude Code, Cursor). No admin token: agents get the read-only tools. */
-export function mcpConfigSnippet(serverPath: string, workspace: string, outputDir: string): string {
+export function mcpConfigSnippet(serverPath: string, workspace: string, outputDir: string, nodePath = "node"): string {
   return JSON.stringify(
-    { mcpServers: { brain: { command: "node", args: [serverPath, "--workspace", workspace, "--output-dir", outputDir] } } },
+    { mcpServers: { brain: { command: nodePath.trim() || "node", args: [serverPath, "--workspace", workspace, "--output-dir", outputDir] } } },
     null,
     2,
   );

@@ -40,13 +40,17 @@ describe("edges a language server supplies", () => {
     assert.deepEqual(s.replaceLspEdges("a.ts", [{ to: "node_modules/x.ts", kind: "calls" }, { to: "a.ts", kind: "calls" }]), { stored: 0, skipped: ["node_modules/x.ts"] });
     assert.equal(s.replaceLspEdges("nope.ts", []), null);
   });
-  it("are dropped when the file's code changes, because the editor says it again", () => {
+  it("survive the file's code changing, until the editor says it again", () => {
+    // Dropping them at re-index lost them for good whenever a file changed outside an editor save (an agent's edit, a git pull),
+    // and raced a save that arrived while indexing was still running. The editor replaces them after the change.
     const s = store();
     s.replaceLspEdges("a.ts", [{ to: "c.ts", kind: "calls" }]);
     s.replaceLspEdges("c.ts", [{ to: "b.ts", kind: "calls" }]);
     add(s, "a.ts"); // a.ts was edited and parsed again
-    assert.deepEqual(s.neighbours("a.ts", "out").map((e) => e.kind), ["imports"], "its language-server edges are gone; the import is recomputed by the indexer, not here");
+    assert.deepEqual(s.neighbours("a.ts", "out").map((e) => [e.to, e.kind]), [["b.ts", "imports"], ["c.ts", "calls"]]);
     assert.deepEqual(s.neighbours("c.ts", "out").map((e) => e.to), ["b.ts"], "another file's edges stay");
+    s.replaceLspEdges("a.ts", []); // the editor looked again: the call is gone
+    assert.deepEqual(s.neighbours("a.ts", "out").map((e) => e.kind), ["imports"]);
   });
   it("go when a file is deleted", () => {
     const s = store();

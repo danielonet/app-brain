@@ -585,3 +585,33 @@ describe("server-side doc generation", () => {
     } finally { await s.close(); }
   });
 });
+
+
+describe("two generation jobs asked for at once", () => {
+  it("start one: the second is refused, and no document is written twice", async () => {
+    const s = await scenario({ handler: async (r) => ({ delayMs: 80, json: anthropicOk(docFor(r), { in: 1000, out: 200 }) }) });
+    try {
+      const [a, b] = await Promise.all([start(s, { kind: "file" }), start(s, { kind: "file" })]);
+      assert.deepEqual([a.isError, b.isError].sort(), [false, true], "exactly one started");
+      assert.match([a, b].find((x) => x.isError)!.body.error, /already running/);
+      const done = await s.job();
+      assert.equal(done.state, "done");
+      assert.equal(s.fake.requests.length, 4, "one model call per file, not two");
+    } finally { await s.close(); }
+  });
+});
+
+describe("what an agent is told about save_summary", () => {
+  it("is that it writes: only the read tools are marked read-only", async () => {
+    const ws = fixture();
+    const c = await connect(ws);
+    try {
+      const tools = (await c.listTools()).tools;
+      const hint = (name: string) => tools.find((t) => t.name === name)?.annotations?.readOnlyHint;
+      assert.equal(hint(AgentTools.saveSummary), false);
+      for (const t of [AgentTools.searchCode, AgentTools.getSymbol, AgentTools.getNeighbors, AgentTools.impactOfChange, AgentTools.getOverview, AgentTools.getGraph, AgentTools.listUndocumented]) {
+        assert.equal(hint(t), true, `${t} only reads`);
+      }
+    } finally { await c.close(); cleanDir(ws); }
+  });
+});

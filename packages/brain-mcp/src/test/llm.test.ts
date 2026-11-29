@@ -43,6 +43,38 @@ describe("redaction", () => {
     assert.equal(r.text, code);
     assert.equal(r.redactions, 0);
   });
+  it("also removes the key formats that earlier slipped through", () => {
+    const cases: [string, RegExp][] = [
+      ['const k = "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdEFGH";', /sk-proj-AbCd/],
+      ['const token = "abcd1234efgh5678";', /abcd1234efgh/],
+      ['headers: { Authorization: "Bearer abcdefghijklmnop1234567890" }', /abcdefghijklmnop1234/],
+      ['aws_secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"', /wJalrXUtnFEMI/],
+      ['DB_PASSWORD = "hunter2-hunter2"', /hunter2-hunter2/],
+      ["export DB_PASSWORD=abcd1234efgh5678", /abcd1234efgh/],
+      ['npm_token: "npm_abcdefghijklmnopqrstuvwxyz0123456789"', /npm_abcdefgh/],
+      ["glpat-abcdefghijklmnopqrstuvwxyz", /glpat-abcdefgh/],
+      ["SG.abcdefghijklmnop1234.abcdefghijklmnop5678", /SG\.abcdefghijklmnop1234/],
+    ];
+    for (const [input, leaked] of cases) {
+      const r = redactSecrets(input);
+      assert.ok(!leaked.test(r.text), `leaked from: ${input} -> ${r.text}`);
+      assert.ok(r.redactions >= 1, input);
+    }
+  });
+  it("still leaves alone the code that only talks about tokens, passwords and keys", () => {
+    const code = [
+      "const header = `Bearer ${token}`;",
+      "const note = 'Basic configuration-options are listed below';",
+      "const tokenizer = 'gpt2-tokenizer-v1';",
+      "const token = readToken('abc');",
+      "API_KEY = os.environ['API_KEY']",
+      "export MAX_TOKEN=100",
+      "const SECRET_KEY_NAME = 'JWT_SECRET';",
+    ].join("\n");
+    const r = redactSecrets(code);
+    assert.equal(r.text, code);
+    assert.equal(r.redactions, 0);
+  });
   it("keeps the rest of the line so the code stays readable", () => {
     assert.equal(redacted('const db = "postgres://app:s3cretpassw0rd@host/db";'), 'const db = "postgres://app:[REDACTED]@host/db";');
     assert.equal(redacted('apiKey: "abcd1234efgh5678"'), 'apiKey: "[REDACTED]"');

@@ -89,7 +89,10 @@ export class EmbeddingService {
           missing.forEach((m, i) => rows.push({ symbolId: m.id, hash: m.hash, vec: vecs[i] }));
         }
         if (ctl.signal.aborted) return;
-        store.putVectors(cfg.model, rows);
+        // The index can change while the server is embedding. Keep a vector only if its symbol still has the text it was made from:
+        // a deleted symbol's id can be handed to a new one, which must not inherit the old one's meaning.
+        const now = new Map(store.symbolsByIds(rows.map((r) => r.symbolId)).map((h) => [h.id, sha(symbolText(h))]));
+        store.putVectors(cfg.model, rows.filter((r) => now.get(r.symbolId) === r.hash));
         this.matrix = null;
         counts = store.vectorCounts(cfg.model);
         this.set({ done: counts.have, total: counts.total });
