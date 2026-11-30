@@ -69,7 +69,7 @@ Read-only tools, no token: `search_code`, `get_symbol`, `get_neighbors`, `impact
 
 ### The knowledge base
 
-`.brain/knowledge/` is an [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) bundle: Markdown with YAML front matter. The server maintains `index.md` and `log.md`, and a managed **Dependencies** block at the bottom of each document (text outside the block is yours and is never touched). Staleness is computed from a content hash of the code, never written into the files. Rejections and edits are kept in `.brain/feedback/` and given to the model on the next attempt. **Brain: Validate Knowledge Bundle** checks conformance, broken links, orphans and cycles.
+`.brain/knowledge/` is an [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) bundle: Markdown with YAML front matter. The server maintains `index.md` and `log.md`, and a managed **Dependencies** block at the bottom of each document (text outside the block is yours and is never touched). Staleness is computed from a content hash of the code, never written into the files. Rejections, and any note you add, are kept in `.brain/feedback/` and given to the model on the next attempt. **Brain: Validate Knowledge Bundle** checks conformance, broken links, orphans and cycles.
 
 An approved document, abridged (the real front matter also carries `generated`, `sources` and the full `llm` block):
 
@@ -145,7 +145,7 @@ Settings: `brain.usage.claudeCodeLogs`, `brain.usage.copilotLogs`, `brain.usage.
 Off by default. Set `brain.search.embeddings.model` to an embedding model your local server runs (for example `ollama pull nomic-embed-text`, then `nomic-embed-text`) and `search_code` finds code by meaning as well as by words: "sign a user in" finds `verifyCredentials`. Keyword and meaning results are merged (reciprocal rank), so an exact name still comes first. Agents can force either with `mode: "keyword"` or `"semantic"`.
 
 - Only symbol names, signatures, doc comments and paths are embedded, never function bodies. They go to the URL in `brain.search.embeddings.baseUrl` (default: local Ollama). If that is not your machine, that text leaves it.
-- The address is a personal setting sent by the extension each time it connects. It is never read from `.brain/config.json`, so a cloned repository cannot choose where your code goes.
+- The address is a personal setting sent by the extension each time it connects. It is never read from `.brain/config.json`, and the settings that choose a server address, an embedding model, the server program or the Node to run are machine-scoped, so a cloned repository's `.vscode/settings.json` cannot set them either: opening a repository cannot send your code anywhere or run its program.
 - Vectors are computed in the background after each index run, kept in the local database, and reused when a symbol's text is unchanged. If the embedding server is down, search falls back to keywords and says so. **Brain: Check Semantic Search** shows progress.
 
 ### Call and inheritance links, and the editor surfaces
@@ -160,7 +160,7 @@ Off by default. Set `brain.search.embeddings.model` to an embedding model your l
 By default (`brain.server.transport`: `http`) the extension starts one `brain-mcp` daemon per workspace on `127.0.0.1`, and every client uses it: the extension, and any agent whose usual stdio config quietly becomes a proxy to it. The code is indexed once, and the extension shows what agents ask as it happens.
 
 - It listens on loopback only, needs a bearer token, and rejects browser requests and unexpected `Host` headers.
-- `server.json` (with the *agent* token, read-only tools) is in a per-user runtime directory, not in your workspace. The *admin* token and any API key are never in a file, the environment or the command line: they are passed on stdin and kept in memory, so an agent cannot approve its own drafts by reading a file.
+- `server.json` (with the *agent* token, read-only tools) is in a per-user runtime directory, not in your workspace. The *admin* token and any API key are never in a file, the environment or the command line: they are passed on stdin and kept in memory, so an agent cannot approve its own drafts by reading a file. (In the private-server fallback, used when the shared server cannot start, a pipe is the protocol channel, so they travel in that one server's environment. It removes them from its own environment as it starts, so programs it runs, such as `git`, do not inherit them.)
 - It stops when the editor closes if the editor was its only client, stays up for agents or another window otherwise, and exits after ten minutes with nobody connected. If it cannot start, the editor uses a private server and says so.
 - Anything sent to a model has credential-looking text removed first, and a model's answer is never trusted to contain a review or the managed block.
 - Run it yourself with `node packages/brain-mcp/out/cli.js --daemon --workspace .`; `--no-proxy` makes a stdio server run on its own even when a daemon exists.
@@ -185,7 +185,7 @@ By default (`brain.server.transport`: `http`) the extension starts one `brain-mc
 
 **Built:** the index and agent tools; the OKF knowledge base with drafts, review, bulk review, feedback and validation; generation by an agent, the editor's model, a Claude API key or a local model; the shared daemon and its security; the dependency graph; cost reporting and provider usage for Claude; the settings form; CI on Linux, macOS and Windows, and publishing to the Marketplace.
 
-**Not built yet:** notes (`add_note`) and MCP prompts; SCIP import (call and inheritance links come from the editor's language servers when you have them, otherwise edges are tree-sitter import matches); diff and edit inside the Review Queue, feedback buttons; usage levels 2 and 3; Cursor usage; automatic generation after indexing (`docs.autoGenerate` is reserved and does nothing); a CLI and a docs site export; more languages. And the benchmarks that would show whether any of this makes agents better.
+**Not built yet:** notes (`add_note`) and MCP prompts; SCIP import (call and inheritance links come from the editor's language servers when you have them, otherwise edges are tree-sitter import matches); diff and edit inside the Review Queue, feedback buttons; usage levels 2 and 3; Cursor usage; automatic generation after indexing (`docs.autoGenerate`, `docs.granularity` and `commitKnowledge` are reserved and do nothing); recording the edits you make to a draft before approving it; import links through tsconfig `paths` and workspace package names (only relative imports are resolved); a CLI and a docs site export; more languages. And the benchmarks that would show whether any of this makes agents better.
 
 **Not yet checked by hand:** a full session in a real VS Code window, a real Anthropic Admin key, a real Ollama server, and macOS and Windows behaviour beyond what the tests cover. See [PLAN-VSCODE-EXTENSION.md](PLAN-VSCODE-EXTENSION.md) §13 for the detail and the order of what comes next.
 
@@ -196,7 +196,7 @@ npm install
 npm test        # builds, then runs the server and extension tests (Node 22.16+)
 ```
 
-About 390 tests run on Linux, macOS and Windows for every pull request (`.github/workflows/ci.yml`); the webview tests drive a real Chromium against data from the real server.
+About 470 tests run on Linux, macOS and Windows for every pull request (`.github/workflows/ci.yml`); the webview tests drive a real Chromium against data from the real server.
 
 - **Run the extension:** open this folder in VS Code and press F5 (“Run App Brain extension”), then open any folder in the new window.
 - **Build and install the `.vsix`:** `scripts/build-and-install.sh` (`--skip-tests`, `--package-only`). It bundles the server and its production dependencies.

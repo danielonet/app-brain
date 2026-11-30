@@ -94,6 +94,7 @@
       "properties": {
         "brain.server.path": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "markdownDescription": "Path to the `brain-mcp` entry point (`cli.js`). Empty uses the bundled server."
         },
@@ -104,11 +105,13 @@
         },
         "brain.search.embeddings.model": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "markdownDescription": "Embedding model that lets search find code **by meaning** (for example “sign a user in” finds `login`). Empty keeps search to names and words. Run one on your machine, for example `nomic-embed-text` in Ollama (`ollama pull nomic-embed-text`). Only symbol names, signatures and doc comments are sent, never function bodies. Run **Brain: Check Semantic Search** to see progress."
         },
         "brain.search.embeddings.baseUrl": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "markdownDescription": "The embedding server's OpenAI-compatible URL, usually ending in `/v1`. Empty uses `http://localhost:11434/v1` (Ollama). If it is not on your machine, symbol names and doc comments are sent to it."
         },
@@ -151,6 +154,7 @@
         },
         "brain.server.nodePath": {
           "type": "string",
+          "scope": "machine",
           "default": "node",
           "markdownDescription": "Node.js executable used to run the server."
         },
@@ -209,6 +213,7 @@
         },
         "brain.llm.baseUrl": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "markdownDescription": "**local**: your server's OpenAI-compatible URL. Leave empty to use the preset's usual address. If this is not on your machine, the confirmation dialog says where your code will go. **api-key**: leave empty unless you use an API gateway."
         },

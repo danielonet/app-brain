@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { promises as fs, realpathSync } from "node:fs";
 import * as path from "node:path";
 import {
-  DAEMON_LOG_FILE, DaemonInfo, DaemonSecrets, daemonHealthy, ensureRuntimeDir, llmFingerprint, pidAlive, readDaemonInfo, removeDaemonInfo, runtimeDir,
+  DAEMON_LOG_FILE, DaemonInfo, DaemonSecrets, PROTOCOL_VERSION, daemonHealthy, ensureRuntimeDir, llmFingerprint, pidAlive, readDaemonInfo, removeDaemonInfo, runtimeDir,
 } from "@app-brain/brain-protocol";
 
 /** Plain Node, no `vscode`: the rules for starting, finding and stopping the shared server are tested directly. */
@@ -61,6 +61,17 @@ export async function stopDaemon(info: DaemonInfo, env: NodeJS.ProcessEnv | unde
   await removeDaemonInfo(runtimeDir(info.workspace, env), info.pid);
 }
 
+const realPath = (p: string) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+
+/**
+ * Whether a running daemon is the server this editor would start. An extension update installs the server in a new folder, but a
+ * daemon that agents are still connected to keeps running the old code, so the path and the protocol are compared too.
+ */
+export function daemonMatchesInstall(info: DaemonInfo, serverPath: string): boolean {
+  if (info.protocolVersion.split(".")[0] !== PROTOCOL_VERSION.split(".")[0]) return false;
+  return !info.serverPath || realPath(info.serverPath) === realPath(serverPath); // an older daemon that did not say: leave it
+}
+
 async function logTail(dir: string): Promise<string> {
   try {
     return (await fs.readFile(path.join(dir, DAEMON_LOG_FILE), "utf8")).trim().split("\n").slice(-4).join("\n");
@@ -80,11 +91,11 @@ export async function ensureDaemon(o: EnsureOptions): Promise<DaemonHandle> {
   const existing = await readDaemonInfo(dir);
   if (existing && (await daemonHealthy(existing))) {
     const wanted = llmFingerprint(existing.agentToken, o.llm);
-    if (existing.outputDir === o.outputDir && wanted === existing.llmFingerprint) {
+    if (existing.outputDir === o.outputDir && wanted === existing.llmFingerprint && daemonMatchesInstall(existing, o.serverPath)) {
       o.log(`attached to the daemon on port ${existing.port} (pid ${existing.pid})`);
       return { info: existing, spawned: false };
     }
-    o.log("the running daemon was started with different settings; replacing it");
+    o.log(daemonMatchesInstall(existing, o.serverPath) ? "the running daemon was started with different settings; replacing it" : "the running daemon is from another install of the server (an older version?); replacing it");
     await stopDaemon(existing, o.env, o.log);
   }
 

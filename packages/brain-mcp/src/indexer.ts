@@ -37,9 +37,19 @@ export class Indexer {
     return done;
   }
 
-  /** Runs are serialised: a second request waits for the first. */
+  private waiting: Promise<ReindexResult> | null = null;
+
+  /**
+   * Runs are serialised: a second request waits for the first. A request made while another run is already waiting joins it: that
+   * run has not looked at the files yet, so it will see whatever changed, and a burst of saves does not queue a run for each.
+   */
   run(): Promise<ReindexResult> {
-    const next = this.queue.then(() => this.runOnce());
+    if (this.waiting) return this.waiting;
+    const next = this.queue.then(() => {
+      this.waiting = null; // from here on, a change may have been missed by this run, so a new request must queue another
+      return this.runOnce();
+    });
+    this.waiting = next;
     this.queue = next.catch(() => {});
     return next;
   }

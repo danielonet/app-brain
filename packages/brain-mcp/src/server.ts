@@ -263,8 +263,11 @@ export function createBrainCore(opts: BrainServerOptions) {
 
   // ---- agent tools: read-only, no admin token ---------------------------------
   /** Registers a read-only tool and records every call in the usage log (§4.4 level 1). */
-  function agentTool<S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>) {
-    server.registerTool(name, { description, inputSchema: shape, annotations: { readOnlyHint: true } }, (async (args: z.infer<z.ZodObject<S>>) => {
+  function agentTool<S extends z.ZodRawShape>(
+    name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => unknown | Promise<unknown>,
+    annotations: { readOnlyHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean } = { readOnlyHint: true },
+  ) {
+    server.registerTool(name, { description, inputSchema: shape, annotations }, (async (args: z.infer<z.ZodObject<S>>) => {
       const t0 = performance.now();
       let result: ReturnType<typeof compact> | ReturnType<typeof fail>;
       try {
@@ -427,6 +430,8 @@ export function createBrainCore(opts: BrainServerOptions) {
       });
       return { saved: true, status: "draft", draft: saved.draft, note: "Saved as an unreviewed draft. It appears in the knowledge base once a person approves it in VS Code." };
     },
+    // It writes a draft file and a cost record. Clients use these hints to decide what to ask a person first, so it must not claim to be read-only.
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   );
 
   agentTool(

@@ -34,6 +34,8 @@ export interface DaemonOptions {
    *  laptop) never send the DELETE the protocol asks for, so the daemon watches the stream instead. */
   sessionGraceMs?: number;
   watch?: boolean;
+  /** The server program being run, written to server.json. Defaults to the entry point of this process. */
+  serverPath?: string;
   log: (line: string) => void;
 }
 
@@ -254,6 +256,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const info: DaemonInfo = {
       pid: process.pid, port, url: `http://127.0.0.1:${port}${MCP_PATH}`, agentToken, version: SERVER_VERSION, protocolVersion: PROTOCOL_VERSION,
       startedAt: new Date().toISOString(), workspace: opts.workspace.root, outputDir: opts.workspace.outputDir,
+      serverPath: opts.serverPath ?? process.argv[1],
       llmFingerprint: llmFingerprint(agentToken, {
         mode: env[ENV_LLM_MODE] ?? "agent", model: env[ENV_LLM_MODEL] ?? "", baseUrl: env[ENV_LLM_BASE_URL] ?? "", effort: env[ENV_LLM_EFFORT] ?? "", apiKey: env[ENV_LLM_API_KEY] ?? "",
         contextTokens: Number(env[ENV_LLM_CONTEXT_TOKENS]) || 0, maxOutputTokens: Number(env[ENV_LLM_MAX_OUTPUT_TOKENS]) || 0, timeoutMs: Number(env[ENV_LLM_TIMEOUT_MS]) || 0,

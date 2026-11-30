@@ -134,7 +134,7 @@ printf 'tarballs/**\n**/*.map\n**/*.d.ts\n' > "$STAGE_DIR/.vscodeignore"
 VSIX_PATH="$ROOT_DIR/app-brain.vsix"
 rm -f "$VSIX_PATH"
 echo "==> Packaging extension..."
-(cd "$STAGE_DIR" && npx --yes @vscode/vsce package \
+(cd "$STAGE_DIR" && npx --yes @vscode/vsce@4.1.1 package \
   --allow-missing-repository --skip-license \
   --baseContentUrl https://github.com/danielonet/app-brain/blob/main \
   --baseImagesUrl https://github.com/danielonet/app-brain/raw/main \

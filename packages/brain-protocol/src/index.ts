@@ -116,13 +116,13 @@ export const ConfigSchema = z
       .object({
         granularity: z
           .enum(["symbol", "file", "module", "architecture-only"])
-          .describe("How finely code is documented: per symbol, per file, per module, or only an architecture overview.")
+          .describe("Not used yet; reserved. Documentation is written per file and per module whatever this says.")
           .default("module"),
         autoGenerate: z.boolean().describe("Not used yet. Generation always starts from “Generate Docs”, after showing an estimate.").default(false),
         maxCostUsd: z.number().nonnegative().nullable().describe("Total spend on generated docs. Generation stops before the next document would go over it. Leave empty for no cap.").default(null),
       })
       .default({}),
-    commitKnowledge: z.boolean().describe("Whether the OKF bundle is meant to be committed.").default(true),
+    commitKnowledge: z.boolean().describe("Not used yet; reserved. The bundle is written to the output folder either way, and the .gitignore beside it decides what is committed.").default(true),
     pricing: z
       .record(
         z.object({

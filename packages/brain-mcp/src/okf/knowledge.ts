@@ -84,9 +84,26 @@ export class Knowledge {
 
   // ---- what can be documented ------------------------------------------------
 
-  /** Files with symbols, and the directories that contain at least two of them. */
+  private targetCache: { store: BrainStore; revision: number; targets: Target[] } | null = null;
+
+  /**
+   * Files with symbols, and the directories that contain at least two of them. Worked out from the whole index, and asked for
+   * on every status read, tool call and review, so it is kept until the index changes.
+   */
   targets(): Target[] {
-    const files = this.store().docFiles().filter((f) => f.symbols > 0);
+    const store = this.store();
+    const c = this.targetCache;
+    if (c && c.store === store && c.revision === store.revision) return c.targets;
+    const revision = store.revision;
+    const targets = this.computeTargets(store);
+    this.targetCache = { store, revision, targets };
+    return targets;
+  }
+
+  private computeTargets(store: BrainStore): Target[] {
+    const files = store.docFiles().filter((f) => f.symbols > 0);
+    const importers = new Map<string, string[]>(); // file -> the files that import it, from one query instead of one per file and folder
+    for (const e of store.allEdges()) (importers.get(e.to) ?? importers.set(e.to, []).get(e.to)!).push(e.from);
     const out: Target[] = files.map((f) => ({
       kind: "file", target: f.path, hash: f.content_hash, symbols: f.symbols, importedBy: f.imported_by, imports: f.imports, files: 1,
     }));
@@ -103,7 +120,7 @@ export class Knowledge {
       if (list.length < 2) continue;
       const under = new Set(list.map((f) => f.path));
       let importedBy = 0;
-      for (const f of list) importedBy += this.store().neighbours(f.path, "in").filter((e) => !under.has(e.from)).length;
+      for (const f of list) for (const from of importers.get(f.path) ?? []) if (!under.has(from)) importedBy++;
       out.push({
         kind: "module", target: d,
         hash: sha1(list.map((f) => `${f.path}:${f.content_hash}`).join("\n")),
@@ -451,6 +468,7 @@ export class Knowledge {
     const body = withDependencyBlock(`# Summary\n\n${stripAutoMarkers(a.summary).trim()}\n`, dependencyBlock(dependsOn, usedBy, { conceptPath, in: "drafts" }));
     await this.bundle.write("drafts", conceptPath, fm, body);
 
+    this.store().supersedeLlmCalls(t.target);
     this.store().logLlmCall({
       target: t.target, kind: t.kind, provider: g?.provider ?? null, model, mode,
       inputTokens: tokensIn, outputTokens: tokensOut, cachedTokens: g?.cachedTokens ?? null, tokensSource,
@@ -461,6 +479,17 @@ export class Knowledge {
   }
 
   // ---- review ------------------------------------------------------------------------------
+
+  /**
+   * Removes the draft that was just decided on. If a newer one was saved under the same name while the decision was being made
+   * (an agent, or a regeneration, writing the same target), that one is somebody's work nobody has seen yet and is kept.
+   */
+  private async discardDraft(conceptPath: string, decided: ConceptFile): Promise<void> {
+    let now;
+    try { now = await this.bundle.read("drafts", conceptPath); } catch { return; } // already gone
+    if ("fm" in now && (getPath(now.fm, "generated.at") !== getPath(decided.fm, "generated.at") || now.body !== decided.body)) return;
+    await this.bundle.remove("drafts", conceptPath);
+  }
 
   async review(a: { target: string; action: "approve" | "reject"; by: string; note?: string; body?: string; bulk?: boolean }, shared?: { drafts: ConceptFile[]; targets: Target[] }): Promise<ReviewResult> {
     const by = slug(a.by);
@@ -475,7 +504,7 @@ export class Knowledge {
     const model = (getPath(draft.fm, "brain.llm.model") as string | undefined) ?? null;
 
     if (a.action === "reject") {
-      await this.bundle.remove("drafts", conceptPath);
+      await this.discardDraft(conceptPath, draft);
       await this.bundle.appendFeedback({ target, action: "reject", by, model, note: a.note ?? null, rejectedText: draft.body.slice(0, 4000) });
       this.store().setLlmOutcome(target, "rejected");
       if (!a.bulk) this.changed();
@@ -497,7 +526,7 @@ export class Knowledge {
       body = withDependencyBlock(body, dependencyBlock(dependsOn, usedBy, { conceptPath, in: "knowledge" }));
     }
     await this.bundle.write("knowledge", conceptPath, fm, body);
-    await this.bundle.remove("drafts", conceptPath);
+    await this.discardDraft(conceptPath, draft);
     if (!a.bulk) {
       await this.bundle.regenerateIndexes();
       await this.bundle.log(existed ? "Update" : "Creation", `${kind} documentation for \`${target}\` approved by ${by}${edited ? " (edited)" : ""}.`);

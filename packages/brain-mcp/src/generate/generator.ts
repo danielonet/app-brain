@@ -53,6 +53,8 @@ const emptyState = (): GenerationState => ({
 export class Generator {
   private current: GenerationState = emptyState();
   private abort: AbortController | null = null;
+  /** True from the moment start() is called until the job is marked running, so two calls cannot both get past the check. */
+  private starting = false;
 
   constructor(private readonly d: GeneratorDeps) {}
 
@@ -175,15 +177,21 @@ export class Generator {
 
   /** Starts a job and returns at once; progress is in `state`. Only one job runs at a time. */
   async start(scopeIn: Partial<GenerationScope> = {}): Promise<GenerationState> {
-    if (this.current.state === "running" || this.current.state === "cancelling") throw new Error("A generation job is already running. Cancel it first, or wait for it to finish.");
-    const est = await this.estimate(scopeIn);
-    if (!est.canStart) throw new Error(est.blocked ?? "Generation cannot start.");
-    const scope = GenerationScopeSchema.parse(scopeIn);
-    const items = await this.d.knowledge.plan(scope);
-    this.abort = new AbortController();
-    this.current = {
-      ...emptyState(), state: "running", jobId: randomUUID(), startedAt: new Date().toISOString(), model: est.model, total: items.length,
-    };
+    if (this.starting || this.current.state === "running" || this.current.state === "cancelling") throw new Error("A generation job is already running. Cancel it first, or wait for it to finish.");
+    this.starting = true; // set before the first await: the estimate takes a while, and a second call must not slip in meanwhile
+    let items: Item[];
+    try {
+      const est = await this.estimate(scopeIn);
+      if (!est.canStart) throw new Error(est.blocked ?? "Generation cannot start.");
+      const scope = GenerationScopeSchema.parse(scopeIn);
+      items = await this.d.knowledge.plan(scope);
+      this.abort = new AbortController();
+      this.current = {
+        ...emptyState(), state: "running", jobId: randomUUID(), startedAt: new Date().toISOString(), model: est.model, total: items.length,
+      };
+    } finally {
+      this.starting = false;
+    }
     this.d.onChange();
     void this.run(items, this.abort.signal).catch((e) => {
       this.d.log?.(`generation crashed: ${(e as Error).stack ?? e}`);

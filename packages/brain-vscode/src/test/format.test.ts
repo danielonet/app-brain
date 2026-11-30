@@ -46,6 +46,11 @@ describe("mcpConfigSnippet", () => {
     const s = mcpConfigSnippet("/x/cli.js", "/w", ".brain");
     assert.ok(!/token/i.test(s));
     assert.deepEqual(JSON.parse(s).mcpServers.brain.args, ["/x/cli.js", "--workspace", "/w", "--output-dir", ".brain"]);
+    assert.equal(JSON.parse(s).mcpServers.brain.command, "node");
+  });
+  it("starts the server with the Node the editor is configured to use", () => {
+    assert.equal(JSON.parse(mcpConfigSnippet("/x/cli.js", "/w", ".brain", "/opt/node22/bin/node")).mcpServers.brain.command, "/opt/node22/bin/node");
+    assert.equal(JSON.parse(mcpConfigSnippet("/x/cli.js", "/w", ".brain", "  ")).mcpServers.brain.command, "node", "blank means the default");
   });
 });
 

@@ -469,7 +469,7 @@ Marks: **done**, **partly**, **not yet**. §13 has the detail.
   - `llm_call` table and the `brain.llm` fields in concept front matter (done).
   - OKF bundle: `knowledge/` layout, `index.md` with `okf_version`, `log.md`, front matter, validation (done).
   - Graph: Markdown links and `brain.depends_on` from tree-sitter edges, `get_neighbors` and `impact_of_change` (done). **`.brain/` notes (`add_note`, `read_notes`) and an LSP bridge: not yet.**
-- **Phase 2 — review, feedback and cost: done, except the items marked.** Drafts to `knowledge/` promotion with `status` and `verified`, the Review Queue, feedback storage used in regeneration, the Dependency Graph view and graph-health checks, the HTTP daemon with a token, and the cost calculator (price table, estimate, budget cap, Cost & Models view, report export) are done. **CodeLens for stale docs, the coverage dashboard, and diff and edit inside the Review Queue: not yet.** Added beyond the plan: server-side doc generation, approving many drafts at once, and provider usage (§13).
+- **Phase 2 — review, feedback and cost: done, except the items marked.** Drafts to `knowledge/` promotion with `status` and `verified`, the Review Queue, feedback storage used in regeneration, the Dependency Graph view and graph-health checks, the HTTP daemon with a token, and the cost calculator (price table, estimate, budget cap, Cost & Models view, report export) are done. **Diff and edit inside the Review Queue: not yet.** CodeLens for stale docs and the Documentation Coverage view are built. Added beyond the plan: server-side doc generation, approving many drafts at once, and provider usage (§13).
 - **Phase 3 — depth: partly.** Done: `vscode-lm` mode (and `api-key`, and `local` models), JSON-LD graph export. Not yet: usage levels 2 and 3, Check Agent Connection, the language-provider edge feeder, SCIP import, docs site export.
 - **Phase 4:** team features (shared config conventions, multi-root workspaces, CI integration): not yet. CI for this repository exists (§11), which is a different thing.
 
@@ -549,10 +549,10 @@ Marks: **done**, **partly**, **not yet**. §13 has the detail.
 In this order, because each step makes the next one safer:
 
 1. **Use it for real, and fix what that shows.** Install the published extension, run it on a real repository, and walk through indexing, generating, reviewing and the cost view. Everything below is guesswork until this has happened.
-2. **The review experience.** Diff and edit in the queue, CodeLens for stale docs, filters. Bulk approval made approving fast; the risk it creates is approving without reading, so the queue should make reading easier too.
+2. **The review experience.** Diff and edit in the queue, and filters (CodeLens for stale docs is built), and recording the edits a reviewer makes before approving. Bulk approval made approving fast; the risk it creates is approving without reading, so the queue should make reading easier too.
 3. **Measure whether it helps.** The task and retrieval benchmarks (PLAN.md §8) against the server alone.
 4. **Notes and prompts**, then **better edges** (SCIP or an LSP feed). The server's own graph already shows a circular dependency between `brain-mcp/src`, `generate` and `okf`; breaking it is a good first use of the tool on itself.
-5. **Provider usage for Copilot** (from its local logs, built against real files) and **Cursor** (admin API).
-6. **Semantic search** once the benchmark says search quality is the limit.
+5. **Provider usage for Cursor** (admin API). Copilot is built, from its local logs.
+6. **Measure semantic search.** It is built and opt-in; whether it beats keywords needs the benchmark.
 7. **Usage levels 2 and 3, `autoGenerate`, the CLI and the site export**, then team features.
 

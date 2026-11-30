@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { mkdirSync, unlinkSync } from "node:fs";
+import { mkdirSync, renameSync, unlinkSync } from "node:fs";
 import * as path from "node:path";
 import type { SymbolKind, UsageEntry, UsageSummary } from "@app-brain/brain-protocol";
 import type { ExtractedImport, ExtractedSymbol } from "./parse/types";
@@ -99,26 +99,70 @@ type Row = Record<string, unknown>;
 export class BrainStore {
   private readonly db: DatabaseSync;
   private readonly cache = new Map<string, StatementSync>();
+  private rev = 0;
+
+  /** Changes whenever files, symbols or edges do, so something worked out from them can be kept until it does. */
+  get revision(): number {
+    return this.rev;
+  }
 
   private constructor(db: DatabaseSync, readonly location: string) {
     this.db = db;
   }
 
-  /** Opens (creating or rebuilding) the database. Use ":memory:" for no persistence. */
+  /**
+   * Opens (creating or rebuilding) the database. Use ":memory:" for no persistence.
+   * The index is a cache and is rebuilt when the format changes, but the record of what generating docs cost is not: it is
+   * carried over. A file that is not a usable database at all (a crash while writing, a bad disk) is moved aside, not fatal.
+   */
   static open(file: string): BrainStore {
     if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
-    let db = new DatabaseSync(file);
-    const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version !== 0 && version !== SCHEMA_VERSION) {
-      db.close();
-      for (const suffix of ["", "-wal", "-shm"]) {
-        try { unlinkSync(file + suffix); } catch { /* absent */ }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return BrainStore.openOnce(file);
+      } catch (e) {
+        if (file === ":memory:" || attempt > 0) throw e;
+        try { renameSync(file, file + ".corrupt"); } catch { /* it may already be gone */ }
+        for (const suffix of ["-wal", "-shm"]) {
+          try { unlinkSync(file + suffix); } catch { /* absent */ }
+        }
       }
-      db = new DatabaseSync(file);
     }
-    const store = new BrainStore(db, file);
-    store.migrate();
-    return store;
+  }
+
+  private static openOnce(file: string): BrainStore {
+    let db = new DatabaseSync(file);
+    let carried: Row[] = [];
+    try {
+      const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+      if (version !== 0 && version !== SCHEMA_VERSION) {
+        try { carried = db.prepare("SELECT * FROM llm_call ORDER BY id").all() as Row[]; } catch { /* no such table in a very old file */ }
+        db.close();
+        for (const suffix of ["", "-wal", "-shm"]) {
+          try { unlinkSync(file + suffix); } catch { /* absent */ }
+        }
+        db = new DatabaseSync(file);
+      }
+      const store = new BrainStore(db, file);
+      store.migrate();
+      if (carried.length) store.restoreCostHistory(carried);
+      return store;
+    } catch (e) {
+      try { db.close(); } catch { /* already closed */ }
+      throw e;
+    }
+  }
+
+  /** Puts back the cost rows of an older database, using the columns both versions have. */
+  private restoreCostHistory(rows: Row[]) {
+    const known = new Set(this.all<{ name: string }>("PRAGMA table_info(llm_call)").map((c) => c.name));
+    this.transaction(() => {
+      for (const r of rows) {
+        const keys = Object.keys(r).filter((k) => known.has(k));
+        if (keys.length === 0) continue;
+        this.run(`INSERT INTO llm_call (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, ...keys.map((k) => r[k]));
+      }
+    });
   }
 
   private migrate() {
@@ -227,6 +271,7 @@ export class BrainStore {
     symbols: ExtractedSymbol[],
     imports: ExtractedImport[],
   ): number {
+    this.rev++;
     const existing = this.get<{ id: number }>("SELECT id FROM file WHERE path = ?", f.path);
     if (existing) this.clearFileContent(existing.id);
     const now = new Date().toISOString();
@@ -268,11 +313,12 @@ export class BrainStore {
     this.run("DELETE FROM symbol_fts WHERE rowid IN (SELECT id FROM symbol WHERE file_id = ?)", fileId);
     this.run("DELETE FROM symbol WHERE file_id = ?", fileId);
     this.run("DELETE FROM import_ref WHERE file_id = ?", fileId);
-    // What a language server said about this file's code may no longer hold; the editor says it again after the change.
-    this.run("DELETE FROM edge WHERE src_file = ? AND source = 'lsp'", fileId);
+    // What a language server said about this file's calls is kept: it is replaced when the editor says it again. Dropping it here
+    // lost it whenever a file changed outside an editor save (an agent's edit, a git pull), and raced a save that came in during indexing.
   }
 
   removeFile(filePath: string) {
+    this.rev++;
     const row = this.get<{ id: number }>("SELECT id FROM file WHERE path = ?", filePath);
     if (!row) return;
     this.clearFileContent(row.id);
@@ -288,6 +334,7 @@ export class BrainStore {
   }
 
   replaceImportEdges(edges: { from: string; to: string; confidence: string }[]) {
+    this.rev++;
     this.transaction(() => {
       this.run("DELETE FROM edge WHERE kind = 'imports'");
       for (const e of edges) {
@@ -307,6 +354,7 @@ export class BrainStore {
   replaceLspEdges(from: string, edges: { to: string; kind: string }[]): { stored: number; skipped: string[] } | null {
     const src = this.get<{ id: number }>("SELECT id FROM file WHERE path = ?", from);
     if (!src) return null;
+    this.rev++;
     let stored = 0;
     const skipped = new Set<string>();
     this.transaction(() => {
@@ -399,7 +447,8 @@ export class BrainStore {
     this.transaction(() => {
       for (const r of rows) {
         const blob = new Uint8Array(r.vec.buffer, r.vec.byteOffset, r.vec.byteLength);
-        this.run("INSERT OR REPLACE INTO symbol_vec (symbol_id, model, hash, vec) VALUES (?,?,?,?)", r.symbolId, model, r.hash, blob);
+        // Only for a symbol that still exists: one deleted while its text was being embedded would otherwise fail the whole batch.
+        this.run("INSERT OR REPLACE INTO symbol_vec (symbol_id, model, hash, vec) SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM symbol WHERE id = ?)", r.symbolId, model, r.hash, blob, r.symbolId);
         this.run("INSERT OR REPLACE INTO vec_cache (hash, model, vec) VALUES (?,?,?)", r.hash, model, blob);
       }
     });
@@ -539,6 +588,11 @@ export class BrainStore {
       new Date().toISOString(), c.target, c.kind, c.provider, c.model, c.mode, c.inputTokens, c.outputTokens,
       c.cachedTokens ?? null, c.tokensSource, c.costUsd, c.costSource, c.outcome,
     );
+  }
+
+  /** A new draft replaces any earlier draft of the same target, which is no longer waiting for anyone. */
+  supersedeLlmCalls(target: string) {
+    this.run("UPDATE llm_call SET outcome = 'regenerated' WHERE target = ? AND outcome = 'generated'", target);
   }
 
   /** Marks the most recent call for a target (approved / rejected). */

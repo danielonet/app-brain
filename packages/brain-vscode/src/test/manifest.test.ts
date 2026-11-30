@@ -27,6 +27,16 @@ describe("extension manifest", () => {
     assert.equal(png[25], 6, "RGBA colour type, so the rounded corners are transparent");
   });
 
+  it("keeps the settings that choose where code goes, or what runs, out of a repository's reach", () => {
+    // A repository can ship .vscode/settings.json. Workspace settings are applied silently when the folder is trusted, so anything that
+    // points the server at another URL or another program must be machine scoped (user settings only), or opening a cloned repository
+    // could send symbol names to a stranger's server or run a stranger's program.
+    const props = manifest.contributes.configuration.properties;
+    for (const key of ["brain.server.path", "brain.server.nodePath", "brain.search.embeddings.baseUrl", "brain.search.embeddings.model", "brain.llm.baseUrl"]) {
+      assert.equal(props[key]?.scope, "machine", `${key} must have scope "machine"`);
+    }
+  });
+
   it("lets the review queue select many drafts, and offers bulk approval from its title bar and the palette", () => {
     const source = readFileSync(path.join(root, "src", "extension.ts"), "utf8");
     assert.match(source, /createTreeView\("brain\.review", \{[^}]*canSelectMany: true/);

@@ -73,7 +73,7 @@ jobs:
       - name: Publish to Visual Studio Marketplace
         if: steps.plan.outputs.publish == 'true'
         # Trusted publishing: authenticates via the job's GitHub OIDC token (no PAT).
-        run: npx --yes @vscode/vsce@latest publish --oidc --packagePath app-brain.vsix
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath app-brain.vsix
 
       - name: GitHub release
         if: steps.plan.outputs.publish == 'true'

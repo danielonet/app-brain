@@ -32,6 +32,8 @@ export const DaemonInfoSchema = z.object({
   outputDir: z.string(),
   /** HMAC of the LLM settings (and key) the daemon was started with, so an extension can tell if they changed. */
   llmFingerprint: z.string(),
+  /** The server program this daemon runs (its cli.js). A newer extension install has another path, so an old daemon is not reused. Optional: older daemons did not say. */
+  serverPath: z.string().optional(),
 });
 export type DaemonInfo = z.infer<typeof DaemonInfoSchema>;
 
