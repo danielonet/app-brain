@@ -201,3 +201,56 @@ describe("every way a file can name another", () => {
     assert.deepEqual(specifiers(r), ["./x"]);
   });
 });
+
+describe("Java extraction", () => {
+  const src = `
+package com.example.app;
+
+import com.example.util.Strings;
+import static com.example.util.Checks.checkNotNull;
+import com.example.model.*;
+import java.util.Map;
+
+/**
+ * Stores sessions.
+ */
+public class SessionStore<T> extends Base implements Closeable {
+  public static final int MAX = 5;
+  private int count; // not a constant
+
+  public SessionStore() {}
+
+  /** Fetch one. */
+  public T get(String id) { return Cache.lookup(id, Map.Entry.class); }
+  void internal() {}
+
+  interface Listener { void changed(); }
+  public enum Mode { ON, OFF; public boolean isOn() { return this == ON; } }
+}
+`;
+  it("finds types, members and constants", async () => {
+    const r = await extract("java", src);
+    assert.equal(r.hadErrors, false);
+    const cls = byName(r, "SessionStore");
+    assert.equal(cls.kind, "class");
+    assert.equal(cls.docstring, "Stores sessions.");
+    assert.equal(cls.signature, "public class SessionStore<T> extends Base implements Closeable");
+    assert.equal(byName(r, "SessionStore.get").docstring, "Fetch one.");
+    assert.equal(byName(r, "SessionStore.get").signature, "public T get(String id)");
+    assert.equal(byName(r, "SessionStore.SessionStore").kind, "method");
+    assert.equal(byName(r, "SessionStore.MAX").signature, "public static final int MAX");
+    assert.equal(byName(r, "SessionStore.internal").exported, false);
+    assert.equal(byName(r, "SessionStore.Listener.changed").exported, true);
+    assert.equal(byName(r, "SessionStore.Mode.isOn").kind, "method");
+    assert.ok(!r.symbols.some((s) => s.name === "count"));
+  });
+  it("records imports and the types used from the same package", async () => {
+    const r = await extract("java", src);
+    assert.deepEqual(r.imports.filter((i) => i.names.length === 0).map((i) => i.specifier), [
+      "com.example.util.Strings", "com.example.util.Checks.checkNotNull", "java.util.Map",
+    ]);
+    const own = r.imports.find((i) => i.specifier === "com.example.app")!;
+    assert.deepEqual(own.names, ["Base", "Closeable", "Cache", "String", "T"].filter((n) => n !== "T").sort());
+    assert.deepEqual(r.imports.find((i) => i.specifier === "com.example.model")!.names, own.names);
+  });
+});

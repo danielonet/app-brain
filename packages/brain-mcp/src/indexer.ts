@@ -76,9 +76,11 @@ export class Indexer {
 
     for (const file of scanned) {
       const prev = existing.get(file.path);
-      if (prev && prev.size === file.size && prev.mtime_ms === file.mtimeMs) continue;
-
       const grammar = grammarFor(file.path);
+      // A file indexed before its language had a grammar is read again, though it has not changed.
+      const unparsed = !!prev && !prev.parsed && !!grammar && file.size <= MAX_PARSE_BYTES;
+      if (prev && !unparsed && prev.size === file.size && prev.mtime_ms === file.mtimeMs) continue;
+
       const abs = path.join(this.ws.root, file.path);
       let hash: string | null = null;
       let source: string | null = null;
@@ -90,7 +92,7 @@ export class Indexer {
           continue; // vanished between scan and read; the next run fixes it
         }
       }
-      if (prev && hash && prev.content_hash === hash) {
+      if (prev && !unparsed && hash && prev.content_hash === hash) {
         store.touchFile(prev.id, file.size, file.mtimeMs); // touched, not edited
         continue;
       }

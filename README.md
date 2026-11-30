@@ -24,7 +24,7 @@ app-brain indexes a code base, lets an agent (Claude Code, Copilot, Cursor, or a
         <your repo>/.brain/   config.json · drafts/ · knowledge/ · feedback/ · (cache, reports: gitignored)
 ```
 
-1. **Index.** The server parses your code (TypeScript, TSX, JavaScript, Python) into symbols and import edges and keeps them current.
+1. **Index.** The server parses your code (TypeScript, TSX, JavaScript, Python, Java) into symbols and import edges and keeps them current.
 2. **Draft.** An agent calls `list_undocumented` and `save_summary`, or you run **Brain: Generate Docs** and the server writes them with a model you choose. Everything is saved as an **unreviewed draft** in `.brain/drafts/`.
 3. **Review.** You approve or reject drafts in VS Code, one at a time or many at once. Approving moves a draft into `.brain/knowledge/` as stable, human-verified OKF.
 4. **Use.** Agents ask for a file's or module's reviewed documentation (`get_overview`), search, walk the dependency graph and see what a change would affect. When the code changes after a doc was approved, the doc is marked stale.
@@ -61,7 +61,7 @@ These come from a demo workspace (a copy of this repository's own source, indexe
 
 ### Indexing
 
-tree-sitter (WASM) symbols for TypeScript, TSX, JavaScript and Python; import edges between files; a SQLite + FTS5 store; incremental re-index by modification time and content hash; a file watcher. The index moves to `.brain/.cache/brain.db` (gitignored) on **Brain: Initialise**. Secret files (`.env*`, keys, certificates) and everything in `.gitignore` are never indexed.
+tree-sitter (WASM) symbols for TypeScript, TSX, JavaScript, Python and Java; import edges between files (for Java also the types a file uses from its own package, which need no import); a SQLite + FTS5 store; incremental re-index by modification time and content hash; a file watcher. The index moves to `.brain/.cache/brain.db` (gitignored) on **Brain: Initialise**. Secret files (`.env*`, keys, certificates) and everything in `.gitignore` are never indexed.
 
 ### What agents get
 
@@ -165,6 +165,67 @@ By default (`brain.server.transport`: `http`) the extension starts one `brain-mc
 - Anything sent to a model has credential-looking text removed first, and a model's answer is never trusted to contain a review or the managed block.
 - Run it yourself with `node packages/brain-mcp/out/cli.js --daemon --workspace .`; `--no-proxy` makes a stdio server run on its own even when a daemon exists.
 
+## Token use
+
+Measured on [Guava](https://github.com/google/guava) at commit `4d41665af1` (3,277 files; app-brain indexed 61,828 symbols and 20,968 dependency edges, in well under a minute). The numbers are the size of what an agent reads to answer a question, estimated as characters / 4. No model was run, and no documents had been written: this is the index alone.
+
+**Total over 10 lookups of each kind**
+
+| Question | With app-brain | Without | Without means | Saved |
+|---|--:|--:|---|--:|
+| Where is this method, and what are its signature and docs? | 7,696 | 9,062 | grep, then read 60 lines | **15%** |
+| The same | 7,696 | 83,005 | find the file, then read all of it | **91%** |
+| Which files use this class? (8 classes with a complete answer) | 2,391 | 3,223 | `grep -rlw` | **26%** |
+
+Against an agent that already searches carefully, expect modest savings. The large figure applies to one that reads whole files.
+
+<details>
+<summary>Per method (tokens)</summary>
+
+| Method | With app-brain | grep + 60 lines | grep + whole file |
+|---|--:|--:|--:|
+| `Preconditions.checkNotNull` | 1,203 | 1,462 | 15,371 |
+| `Strings.padStart` | 655 | 808 | 3,518 |
+| `Joiner.skipNulls` | 437 | 649 | 5,952 |
+| `Splitter.omitEmptyStrings` | 681 | 1,013 | 6,878 |
+| `ImmutableList.copyOf` | 1,046 | 1,064 | 8,859 |
+| `CacheBuilder.maximumSize` | 723 | 1,063 | 14,406 |
+| `EventBus.register` | 439 | 679 | 3,561 |
+| `Hashing.sha256` | 391 | 614 | 9,076 |
+| `Files.asByteSource` | 447 | 708 | 9,333 |
+| `RateLimiter.tryAcquire` | 1,674 | 1,002 | 6,051 |
+
+</details>
+
+<details>
+<summary>Per class (tokens)</summary>
+
+| Class | With app-brain | `grep -rlw` | Files listed: app-brain / grep |
+|---|--:|--:|--:|
+| `Strings` | 356 | 585 | 21 / 35 |
+| `Joiner` | 460 | 469 | 26 / 28 |
+| `Splitter` | 314 | 317 | 18 / 20 |
+| `CacheBuilder` | 416 | 517 | 23 / 32 |
+| `EventBus` | 246 | 324 | 13 / 20 |
+| `Hashing` | 400 | 715 | 23 / 46 |
+| `Files` | 118 | 225 | 6 / 15 |
+| `RateLimiter` | 81 | 71 | 3 / 4 |
+| `Preconditions` (cut off, not in the total) | 3,474 | 6,867 | 200 of 427 / 431 |
+| `ImmutableList` (cut off, not in the total) | 3,484 | 4,795 | 200 of 238 / 282 |
+
+grep lists more files partly because it matches names in comments and other classes with the same name (`java.nio.file.Files`). It also leaves out Guava's second copy of itself in `android/`, which app-brain resolves separately.
+
+</details>
+
+How to read this:
+
+- **Overhead.** The agent tools' definitions take about 1,700 tokens of context. The 15% case saves about 140 tokens per lookup, so it takes about a dozen lookups to pay that back.
+- **Not always smaller.** `RateLimiter.tryAcquire` cost more through app-brain, which returns the full documentation of every overload.
+- **Not identical answers.** One lookup is `search_code` then `get_symbol`: location, signature and docs, without the method body, and at most 10 overloads. The grep baselines include code around one declaration.
+- **Not measured.** Whole agent sessions, reviewed documents (`get_overview`), and the cost of writing them.
+
+Reproduce it with `npm run build && node scripts/benchmark.js /path/to/guava`.
+
 ## Commands
 
 | Command | What it does |
@@ -185,7 +246,7 @@ By default (`brain.server.transport`: `http`) the extension starts one `brain-mc
 
 **Built:** the index and agent tools; the OKF knowledge base with drafts, review, bulk review, feedback and validation; generation by an agent, the editor's model, a Claude API key or a local model; the shared daemon and its security; the dependency graph; cost reporting and provider usage for Claude; the settings form; CI on Linux, macOS and Windows, and publishing to the Marketplace.
 
-**Not built yet:** notes (`add_note`) and MCP prompts; SCIP import (call and inheritance links come from the editor's language servers when you have them, otherwise edges are tree-sitter import matches); diff and edit inside the Review Queue, feedback buttons; usage levels 2 and 3; Cursor usage; automatic generation after indexing (`docs.autoGenerate`, `docs.granularity` and `commitKnowledge` are reserved and do nothing); recording the edits you make to a draft before approving it; import links through tsconfig `paths` and workspace package names (only relative imports are resolved); a CLI and a docs site export; more languages. And the benchmarks that would show whether any of this makes agents better.
+**Not built yet:** notes (`add_note`) and MCP prompts; SCIP import (call and inheritance links come from the editor's language servers when you have them, otherwise edges are tree-sitter import matches); diff and edit inside the Review Queue, feedback buttons; usage levels 2 and 3; Cursor usage; automatic generation after indexing (`docs.autoGenerate`, `docs.granularity` and `commitKnowledge` are reserved and do nothing); recording the edits you make to a draft before approving it; import links through tsconfig `paths` and workspace package names (only relative imports are resolved); a CLI and a docs site export; more languages. And benchmarks of whole agent tasks that would show whether any of this makes agents better ([Token use](#token-use) measures single lookups only).
 
 **Not yet checked by hand:** a full session in a real VS Code window, a real Anthropic Admin key, a real Ollama server, and macOS and Windows behaviour beyond what the tests cover. See [PLAN-VSCODE-EXTENSION.md](PLAN-VSCODE-EXTENSION.md) §13 for the detail and the order of what comes next.
 

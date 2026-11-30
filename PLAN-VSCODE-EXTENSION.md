@@ -518,7 +518,7 @@ Marks: **done**, **partly**, **not yet**. §13 has the detail.
 
 | Area | State |
 |---|---|
-| **Index** | tree-sitter (WASM, `@vscode/tree-sitter-wasm`) for TypeScript, TSX, JavaScript, Python: symbols, signatures, docstrings, import edges. SQLite with FTS5. Incremental by mtime and content hash, with a file watcher. Secret files and everything in `.gitignore` are never indexed. |
+| **Index** | tree-sitter (WASM, `@vscode/tree-sitter-wasm`) for TypeScript, TSX, JavaScript, Python, Java: symbols, signatures, docstrings, import edges. SQLite with FTS5. Incremental by mtime and content hash, with a file watcher. Secret files and everything in `.gitignore` are never indexed. |
 | **Agent tools** (read-only) | `search_code`, `get_symbol`, `get_neighbors`, `impact_of_change`, `get_graph`, `get_overview`, `list_undocumented`, `save_summary`. Every call is logged by client, with tokens returned and latency. |
 | **Knowledge base** | OKF v0.2 bundle under `.brain/knowledge/`. Agents write drafts to `.brain/drafts/`; a person approves or rejects them; approval sets `status: stable` and `verified`. `index.md` and `log.md` are generated, the Dependencies block is machine-owned, staleness is computed from a content hash, and `validate` checks conformance, broken links, orphans and cycles. Links are relative, so they open from an editor. |
 | **Doc generation** | Written by the connected agent, or by the server: `api-key` (the Anthropic SDK), `vscode-lm` (the editor's model over MCP sampling), or `local` (Ollama, LM Studio, llama.cpp, any OpenAI-compatible server). Bottom-up, with an estimate before anything is spent, a budget cap, cancel, and reviewer notes fed into the next attempt. All output is a draft. |

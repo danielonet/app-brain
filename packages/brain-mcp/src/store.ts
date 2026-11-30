@@ -14,6 +14,7 @@ export interface FileRow {
   size: number;
   mtime_ms: number;
   content_hash: string | null;
+  parsed: number;
 }
 
 export interface SymbolHit {
@@ -258,7 +259,7 @@ export class BrainStore {
   // ---- files ---------------------------------------------------------------
 
   files(): Map<string, FileRow> {
-    return new Map(this.all<FileRow>("SELECT id, path, lang, size, mtime_ms, content_hash FROM file").map((f) => [f.path, f]));
+    return new Map(this.all<FileRow>("SELECT id, path, lang, size, mtime_ms, content_hash, parsed FROM file").map((f) => [f.path, f]));
   }
 
   touchFile(id: number, size: number, mtimeMs: number) {

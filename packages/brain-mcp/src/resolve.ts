@@ -21,13 +21,14 @@ const JS_TO_TS: Record<string, string[]> = {
 export class ImportResolver {
   private readonly known: Set<string>;
   private pySuffixes: Map<string, string[]> | null = null;
+  private javaSuffixes: Map<string, string[]> | null = null;
 
   constructor(paths: Iterable<string>) {
     this.known = new Set(paths);
   }
 
-  resolve(from: string, family: "ts" | "python", imp: ExtractedImport): ResolvedImport[] {
-    const found = family === "python" ? this.python(from, imp) : this.typescript(from, imp);
+  resolve(from: string, family: "ts" | "python" | "java", imp: ExtractedImport): ResolvedImport[] {
+    const found = family === "python" ? this.python(from, imp) : family === "java" ? this.java(from, imp) : this.typescript(from, imp);
     return found.filter((r) => r.to !== from);
   }
 
@@ -46,6 +47,68 @@ export class ImportResolver {
     for (const e of TS_EXTS) candidates.push(`${base}/index${e}`);
     const hit = candidates.find((c) => this.known.has(c));
     return hit ? [{ to: hit, confidence: "resolved" }] : [];
+  }
+
+  // ---- Java ---------------------------------------------------------------
+
+  /** Every `.java` file under each path suffix, so `a/b/C.java` finds it under any source root. */
+  private javaIndex(): Map<string, string[]> {
+    if (this.javaSuffixes) return this.javaSuffixes;
+    const index = new Map<string, string[]>();
+    for (const p of this.known) {
+      if (!p.endsWith(".java")) continue;
+      const parts = p.split("/");
+      for (let i = 0; i < parts.length; i++) {
+        const key = parts.slice(i).join("/");
+        const list = index.get(key);
+        if (list) list.push(p);
+        else index.set(key, [p]);
+      }
+    }
+    return (this.javaSuffixes = index);
+  }
+
+  /**
+   * The file declaring a class. A repository may hold the same class more than once (Guava has a JRE and an Android tree):
+   * the copy sharing the most leading folders with the importer wins, then the shallowest. A remaining tie is a guess.
+   */
+  private javaClass(from: string, segments: string[]): ResolvedImport | undefined {
+    const hits = this.javaIndex().get(`${segments.join("/")}.java`);
+    if (!hits) return undefined;
+    const dirs = from.split("/").slice(0, -1);
+    const rank = (p: string): [number, number] => {
+      const parts = p.split("/");
+      let shared = 0;
+      while (shared < dirs.length && parts[shared] === dirs[shared]) shared++;
+      return [shared, -parts.length];
+    };
+    const compare = (a: string, b: string) => rank(b)[0] - rank(a)[0] || rank(b)[1] - rank(a)[1];
+    const sorted = [...hits].sort((a, b) => compare(a, b) || a.localeCompare(b));
+    const tied = sorted.length > 1 && compare(sorted[0], sorted[1]) === 0;
+    return { to: sorted[0], confidence: tied ? "guess" : "resolved" };
+  }
+
+  /**
+   * Two shapes of reference. An import statement has the dotted name as written and no names; a nested class or static member
+   * is found by dropping trailing segments. Otherwise `names` are type names looked up in the package named by `specifier`
+   * (the file's own package, or a wildcard import).
+   */
+  private java(from: string, imp: ExtractedImport): ResolvedImport[] {
+    const segments = imp.specifier.split(".").filter(Boolean);
+    const out = new Map<string, ResolvedImport>();
+    if (imp.names.length > 0) {
+      for (const name of imp.names) {
+        const hit = this.javaClass(from, [...segments, name]);
+        if (hit) out.set(hit.to, hit);
+      }
+    } else {
+      // Two segments at least, so that a lone package folder never matches a file of the same name.
+      for (let n = segments.length; n >= Math.min(2, segments.length) && n > 0; n--) {
+        const hit = this.javaClass(from, segments.slice(0, n));
+        if (hit) return [hit];
+      }
+    }
+    return [...out.values()];
   }
 
   // ---- Python -------------------------------------------------------------

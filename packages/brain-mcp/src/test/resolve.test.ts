@@ -48,3 +48,24 @@ describe("Python import resolution", () => {
     assert.deepEqual(r.resolve("app/main.py", "python", imp("os.path")), []);
   });
 });
+
+describe("Java import resolution", () => {
+  const r = new ImportResolver([
+    "lib/src/com/ex/base/Strings.java", "lib/src/com/ex/base/Checks.java", "android/lib/src/com/ex/base/Strings.java",
+    "android/lib/src/com/ex/base/Use.java", "tests/com/ex/base/StringsTest.java",
+  ]);
+  const resolved = (to: string) => [{ to, confidence: "resolved" }];
+  it("resolves classes, nested classes and static members", () => {
+    for (const s of ["com.ex.base.Checks", "com.ex.base.Checks.Inner", "com.ex.base.Checks.checkNotNull"]) {
+      assert.deepEqual(r.resolve("lib/src/com/ex/base/Strings.java", "java", imp(s)), resolved("lib/src/com/ex/base/Checks.java"));
+    }
+    assert.deepEqual(r.resolve("lib/src/com/ex/base/Strings.java", "java", imp("java.util.List")), []);
+  });
+  it("looks up names in a package", () => {
+    assert.deepEqual(r.resolve("lib/src/com/ex/base/Checks.java", "java", imp("com.ex.base", ["Strings", "String"])), resolved("lib/src/com/ex/base/Strings.java"));
+  });
+  it("prefers the copy in the importer's own tree, then the shallowest", () => {
+    assert.deepEqual(r.resolve("android/lib/src/com/ex/base/Use.java", "java", imp("com.ex.base.Strings")), resolved("android/lib/src/com/ex/base/Strings.java"));
+    assert.deepEqual(r.resolve("tests/com/ex/base/StringsTest.java", "java", imp("com.ex.base", ["Strings"])), resolved("lib/src/com/ex/base/Strings.java"));
+  });
+});
