@@ -12,9 +12,9 @@ export function statusBarText(conn: ConnState, status: BrainStatus | null): { te
     case "disconnected":
       return { text: "$(circle-slash) Brain: stopped", tooltip: "Click to start the brain server", error: false };
   }
-  if (!status) return { text: "$(book) Brain", tooltip: "Connected", error: false };
+  if (!status) return { text: "$(brain-logo) Brain", tooltip: "Connected", error: false };
   if (!status.initialised) {
-    return { text: "$(book) Brain: not initialised", tooltip: "Run “Brain: Initialise” to create the .brain folder", error: false };
+    return { text: "$(brain-logo) Brain: not initialised", tooltip: "Run “Brain: Initialise” to create the .brain folder", error: false };
   }
   if (status.state === "error") {
     return { text: "$(error) Brain: error", tooltip: status.message ?? "The server reported an error", error: true };
@@ -31,7 +31,7 @@ export function statusBarText(conn: ConnState, status: BrainStatus | null): { te
   const k = status.knowledge;
   const review = k.drafts > 0 ? ` · ${k.drafts} to review` : "";
   return {
-    text: `$(book) Brain: ready · ${n} file${n === 1 ? "" : "s"} · ${sym} symbol${sym === 1 ? "" : "s"}${review}`,
+    text: `$(brain-logo) Brain: ready · ${n} file${n === 1 ? "" : "s"} · ${sym} symbol${sym === 1 ? "" : "s"}${review}`,
     tooltip:
       `Brain ${status.serverVersion}\n${sym} symbols, ${status.index.edges} import links\n` +
       `Docs: ${k.reviewed} reviewed, ${k.drafts} awaiting review, ${k.stale} stale\n` +
