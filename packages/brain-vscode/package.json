@@ -2,7 +2,7 @@
   "name": "app-brain",
   "displayName": "App Brain",
   "description": "Configure and watch the app-brain MCP server: knowledge base and docs generated from your code.",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "private": true,
   "publisher": "danielonnet",
   "license": "MIT",
@@ -22,6 +22,12 @@
     "mcpServerDefinitionProviders": [
       { "id": "brain.mcp", "label": "App Brain" }
     ],
+    "icons": {
+      "brain-logo": {
+        "description": "The App Brain logo, shown in the status bar",
+        "default": { "fontPath": "./media/brain.woff", "fontCharacter": "\\E900" }
+      }
+    },
     "viewsContainers": {
       "activitybar": [{ "id": "brain", "title": "App Brain", "icon": "media/brain.svg" }]
     },

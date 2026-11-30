@@ -11,7 +11,7 @@ const base: BrainStatus = {
 describe("statusBarText", () => {
   it("ready", () => {
     const v = statusBarText("connected", base);
-    assert.equal(v.text, "$(book) Brain: ready · 3 files · 12 symbols");
+    assert.equal(v.text, "$(brain-logo) Brain: ready · 3 files · 12 symbols");
     assert.match(v.tooltip, /4 import links/);
     assert.match(v.tooltip, /typescript: 2, python: 1/);
   });
