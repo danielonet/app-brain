@@ -253,12 +253,143 @@ function extractPython(root: Node, source: string): { symbols: ExtractedSymbol[]
 }
 
 // ---------------------------------------------------------------------------
+// Java
+// ---------------------------------------------------------------------------
+
+const JAVA_TYPE_KIND: Record<string, SymbolKind> = {
+  class_declaration: "class",
+  record_declaration: "class",
+  interface_declaration: "interface",
+  annotation_type_declaration: "interface",
+  enum_declaration: "enum",
+};
+
+/** The Javadoc or line comments directly above a declaration. */
+function javaComment(node: Node): string | null {
+  const parts: string[] = [];
+  let cursor = node;
+  let prev = node.previousSibling;
+  while (prev && (prev.type === "block_comment" || prev.type === "line_comment") && cursor.startPosition.row - prev.endPosition.row <= 1) {
+    // A comment after code on the same line belongs to that code.
+    if (prev.previousSibling?.endPosition.row === prev.startPosition.row) break;
+    parts.unshift(cleanComment(prev.text));
+    cursor = prev;
+    prev = prev.previousSibling;
+  }
+  const doc = parts.join("\n").trim();
+  return doc ? clip(doc, MAX_DOC) : null;
+}
+
+const javaModifiers = (node: Node): string[] =>
+  nodes(node.namedChildren).find((c) => c.type === "modifiers")?.children.map((c) => c?.type ?? "") ?? [];
+
+/** `implicit` is true for members of an interface or annotation, which are public unless they say private. */
+function javaDeclaration(node: Node, source: string, prefix: string, implicit: boolean, out: ExtractedSymbol[]) {
+  const mods = javaModifiers(node);
+  const exported = mods.includes("public") || mods.includes("protected") || (implicit && !mods.includes("private"));
+  const name = node.childForFieldName("name")?.text;
+  const typeKind = JAVA_TYPE_KIND[node.type];
+  if (typeKind) {
+    if (!name) return;
+    out.push(make(node, source, name, prefix, typeKind, exported, javaComment(node)));
+    const inner = prefix ? `${prefix}.${name}` : name;
+    const isInterface = typeKind === "interface";
+    for (const m of nodes(node.childForFieldName("body")?.namedChildren ?? [])) {
+      // An enum's methods sit one level down, after its constants.
+      const members = m.type === "enum_body_declarations" ? nodes(m.namedChildren) : [m];
+      for (const member of members) javaDeclaration(member, source, inner, isInterface, out);
+    }
+  } else if (node.type === "method_declaration" || node.type === "constructor_declaration" || node.type === "compact_constructor_declaration" || node.type === "annotation_type_element_declaration") {
+    if (name) out.push(make(node, source, name, prefix, "method", exported, javaComment(node)));
+  } else if (node.type === "field_declaration" || node.type === "constant_declaration") {
+    // Only constants: other fields are internal state.
+    const constant = node.type === "constant_declaration" || (exported && mods.includes("static") && mods.includes("final"));
+    if (!constant) return;
+    for (const d of nodes(node.namedChildren)) {
+      const field = d.type === "variable_declarator" ? d.childForFieldName("name")?.text : undefined;
+      if (!field) continue;
+      const value = d.childForFieldName("value");
+      const symbol = make(node, source, field, prefix, "variable", exported, javaComment(node));
+      if (value) symbol.signature = clip(squash(source.slice(node.startIndex, value.startIndex)).replace(/\s*=$/, ""), MAX_SIGNATURE);
+      out.push(symbol);
+    }
+  }
+}
+
+/**
+ * Import statements, plus the type names a file uses without importing them: Java needs no import within a package, so those
+ * are recorded against the file's own package (and any wildcard import) for the resolver to look up.
+ */
+function javaImports(root: Node): ExtractedImport[] {
+  const out: ExtractedImport[] = [];
+  const imported = new Set<string>();
+  const wildcards: { pkg: string; line: number }[] = [];
+  let pkg = "";
+  for (const n of nodes(root.namedChildren)) {
+    if (n.type === "package_declaration") {
+      pkg = nodes(n.namedChildren).find((c) => c.type === "scoped_identifier" || c.type === "identifier")?.text.replace(/\s+/g, "") ?? "";
+    } else if (n.type === "import_declaration") {
+      const target = nodes(n.namedChildren).find((c) => c.type === "scoped_identifier" || c.type === "identifier");
+      if (!target) continue;
+      const dotted = target.text.replace(/\s+/g, "");
+      const line = n.startPosition.row + 1;
+      const wildcard = nodes(n.namedChildren).some((c) => c.type === "asterisk");
+      const isStatic = n.children.some((c) => c?.type === "static");
+      if (wildcard && !isStatic) wildcards.push({ pkg: dotted, line });
+      else {
+        out.push({ specifier: dotted, line, names: [] });
+        if (!wildcard) imported.add(dotted.slice(dotted.lastIndexOf(".") + 1));
+      }
+    }
+  }
+
+  const used = new Set<string>();
+  const declared = new Set<string>();
+  for (const n of nodes(root.descendantsOfType([
+    "type_identifier", "method_invocation", "field_access", "method_reference", "marker_annotation", "annotation", "type_parameter",
+    ...Object.keys(JAVA_TYPE_KIND),
+  ]))) {
+    if (n.type in JAVA_TYPE_KIND) {
+      const name = n.childForFieldName("name")?.text;
+      if (name) declared.add(name);
+    } else if (n.type === "type_parameter") {
+      const name = n.namedChildren.find((c) => c?.type === "type_identifier")?.text;
+      if (name) declared.add(name);
+    } else if (n.type === "type_identifier") {
+      // In `Map.Entry` only `Map` names something that could be a file of this package.
+      const parent = n.parent;
+      if (parent?.type === "scoped_type_identifier" && parent.startIndex !== n.startIndex) continue;
+      used.add(n.text);
+    } else {
+      // `Preconditions.checkNotNull(x)`, `Ints.MAX`, `Strings::isNullOrEmpty`, `@Beta`: capitalised names by convention are types.
+      const target = n.type === "method_reference" ? n.namedChildren[0] : n.childForFieldName(n.type.endsWith("annotation") ? "name" : "object");
+      if (target?.type === "identifier" && /^[A-Z]/.test(target.text)) used.add(target.text);
+    }
+  }
+  const names = [...used].filter((u) => !imported.has(u) && !declared.has(u)).sort();
+  if (names.length > 0) {
+    for (const w of [{ pkg, line: 1 }, ...wildcards]) {
+      if (w.pkg) out.push({ specifier: w.pkg, line: w.line, names });
+    }
+  }
+  return out;
+}
+
+function extractJava(root: Node, source: string): { symbols: ExtractedSymbol[]; imports: ExtractedImport[] } {
+  const symbols: ExtractedSymbol[] = [];
+  for (const n of nodes(root.namedChildren)) javaDeclaration(n, source, "", false, symbols);
+  return { symbols, imports: javaImports(root) };
+}
+
+// ---------------------------------------------------------------------------
 
 export async function extract(lang: ParsedLanguage, source: string): Promise<ExtractResult> {
   const tree = await parse(lang, source);
   try {
     const root = tree.rootNode;
-    const { symbols, imports } = familyOf(lang) === "python" ? extractPython(root, source) : extractTs(root, source);
+    const family = familyOf(lang);
+    const run = family === "python" ? extractPython : family === "java" ? extractJava : extractTs;
+    const { symbols, imports } = run(root, source);
     return { symbols, imports, hadErrors: root.hasError };
   } finally {
     tree.delete();

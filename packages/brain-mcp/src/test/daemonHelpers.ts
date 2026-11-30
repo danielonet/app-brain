@@ -48,6 +48,10 @@ export async function startDaemonProc(e: Env, o: { secrets?: object | null; args
       if (!info) await new Promise((r) => setTimeout(r, 100));
       if (child.exitCode !== null && !info) break;
     }
+    if (!info) {
+      child.kill();
+      throw new Error(`the daemon did not start (exit code ${child.exitCode}): ${err}`);
+    }
   }
   return { child, info: info as DaemonInfo, stderr: () => err, exit, kill: (sig = "SIGTERM") => { try { child.kill(sig); } catch { /* gone */ } } };
 }

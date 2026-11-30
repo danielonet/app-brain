@@ -87,7 +87,26 @@ export async function writeDaemonInfo(dir: string, info: DaemonInfo): Promise<vo
   const file = path.join(dir, DAEMON_INFO_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(info, null, 2) + "\n", { mode: 0o600 });
-  await fs.rename(tmp, file);
+  await replaceFile(tmp, file);
+}
+
+/**
+ * Windows refuses to rename over a file that someone has open, and clients read this one while a new daemon replaces a
+ * dead daemon's leftover. The reader is done in an instant, so wait for it; any other failure is reported at once.
+ */
+async function replaceFile(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fs.rename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (attempt >= 20 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) {
+        await fs.rm(from, { force: true }); // it holds the token: do not leave it behind
+        throw e;
+      }
+      await new Promise((r) => setTimeout(r, attempt * 10));
+    }
+  }
 }
 
 export async function removeDaemonInfo(dir: string, onlyIfPid?: number): Promise<void> {

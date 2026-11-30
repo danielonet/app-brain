@@ -18,7 +18,10 @@ export interface ExtractedImport {
   /** The module specifier as written: `./a`, `react`, `.pkg.mod`, `os.path`. */
   specifier: string;
   line: number;
-  /** For Python `from pkg import a, b`: the imported names, which may be submodules. */
+  /**
+   * For Python `from pkg import a, b`: the imported names, which may be submodules.
+   * For Java: type names to look up in the package `specifier` (empty for an ordinary import).
+   */
   names: string[];
 }
 

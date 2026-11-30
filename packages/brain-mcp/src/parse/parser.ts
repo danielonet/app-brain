@@ -2,13 +2,14 @@ import * as path from "node:path";
 import { Language, Parser, type Node, type Tree } from "@vscode/tree-sitter-wasm";
 
 /** Languages that have a grammar. Others are inventoried but not parsed. */
-export type ParsedLanguage = "typescript" | "tsx" | "javascript" | "python";
+export type ParsedLanguage = "typescript" | "tsx" | "javascript" | "python" | "java";
 
 const GRAMMAR: Record<ParsedLanguage, string> = {
   typescript: "tree-sitter-typescript.wasm",
   tsx: "tree-sitter-tsx.wasm",
   javascript: "tree-sitter-javascript.wasm",
   python: "tree-sitter-python.wasm",
+  java: "tree-sitter-java.wasm",
 };
 
 const WASM_DIR = path.dirname(require.resolve("@vscode/tree-sitter-wasm"));
@@ -24,13 +25,14 @@ export function grammarFor(relPath: string): ParsedLanguage | null {
     case ".tsx": return "tsx";
     case ".js": case ".jsx": case ".mjs": case ".cjs": return "javascript";
     case ".py": return "python";
+    case ".java": return "java";
     default: return null;
   }
 }
 
 /** The family used for symbol extraction and import resolution. */
-export function familyOf(lang: ParsedLanguage): "ts" | "python" {
-  return lang === "python" ? "python" : "ts";
+export function familyOf(lang: ParsedLanguage): "ts" | "python" | "java" {
+  return lang === "python" || lang === "java" ? lang : "ts";
 }
 
 async function parserFor(lang: ParsedLanguage): Promise<Parser> {
